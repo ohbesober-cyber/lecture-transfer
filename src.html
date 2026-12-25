@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>강의 파일 전송</title>
+<style>
+:root{color-scheme:light;--board:#1d4639;--chalk:#f4f3ea;--dust:#b9cdc3;--paper:#fff;--ink:#17231f;--dim:#56665f;--line:#d5ddd8;--mark:#ffd54a;--bad:#b3261e}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:var(--paper);color:var(--ink);font:17px/1.55 "Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;word-break:keep-all}
+h1{font-size:19px;margin:0;font-weight:700}h2{font-size:22px;line-height:1.3;margin:0 0 6px}p{margin:0}
+.board{background:var(--board);color:var(--chalk)}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px clamp(16px,4vw,48px)}
+#state{font-size:15px;color:var(--dust)}
+.join{display:grid;grid-template-columns:3fr 2fr;min-height:calc(100vh - 66px)}
+.join>div{padding:clamp(28px,6vh,72px) clamp(16px,4vw,48px);display:flex;flex-direction:column;justify-content:center}
+#code{font-size:clamp(58px,11.5vw,168px);line-height:1.1;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;margin:.1em 0;white-space:nowrap}
+.board p{color:var(--dust)}.dim{color:var(--dim)}
+form{display:flex;gap:10px;margin:18px 0 12px;flex-wrap:wrap}
+input[type=text]{flex:1 1 170px;font-family:inherit;font-weight:700;font-size:30px;line-height:1.2;letter-spacing:.12em;padding:10px 14px;border:2px solid var(--ink);border-radius:8px;background:var(--paper);color:var(--ink)}
+button,.btn{font-family:inherit;font-weight:600;font-size:17px;line-height:1.2;min-height:48px;padding:12px 22px;border-radius:8px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
+button.go{background:var(--mark);border-color:var(--mark)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #2f80ed;outline-offset:2px}
+.msg{color:var(--bad);min-height:1.6em}
+#room{padding:0 clamp(16px,4vw,48px) 48px}
+#drop{border:3px dashed var(--line);border-radius:14px;min-height:38vh;margin:28px 0 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px}
+#drop.over{border-color:var(--board);background:#eef5f1}
+ul{list-style:none;margin:20px 0 0;padding:0;border-top:1px solid var(--line)}
+li{display:grid;grid-template-columns:1fr auto;gap:6px 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+li b{overflow-wrap:anywhere}li span{display:block;color:var(--dim);font-size:15px;font-variant-numeric:tabular-nums}
+li button,li .btn{min-height:40px;padding:8px 16px;font-size:15px}
+progress{grid-column:1/-1;width:100%;height:8px;accent-color:var(--board)}
+dialog{border:0;border-radius:14px;padding:28px;max-width:440px;color:var(--ink);background:var(--paper)}dialog::backdrop{background:#0009}
+.num{font-size:64px;line-height:1.2;font-weight:700;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+@media(max-width:760px){.join{grid-template-columns:1fr;min-height:0}.join>div{padding-block:28px}#code{font-size:20vw}}
+</style></head><body>
+<header class="board"><h1>강의 파일 전송</h1><span id="state" role="status">준비 중</span></header>
+<main>
+<section class="join" id="join">
+ <div class="board"><h2>이 기기의 코드</h2><div id="code">······</div><p>다른 기기에서 이 페이지를 열고 이 숫자를 입력해 주세요.</p></div>
+ <div><h2>다른 기기에 연결</h2><p class="dim">상대 화면에 보이는 숫자 6자리를 입력해 주세요.</p>
+  <form id="form"><input type="text" id="to" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="상대 기기의 코드" placeholder="000 000"><button class="go" id="go">연결</button></form>
+  <p class="msg" id="msg" role="alert"></p></div>
+</section>
+<section id="room" hidden>
+ <div id="drop"><h2>보낼 파일을 여기에 놓아 주세요</h2><button class="go" id="pick">파일 선택</button><input type="file" id="file" multiple hidden></div>
+ <div style="display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap"><p class="msg" id="note" role="alert"></p><button id="bye">연결 끊기</button></div>
+</section>
+<ul id="list" style="margin-inline:clamp(16px,4vw,48px)" hidden></ul>
+</main>
+<dialog id="ask"><h2 id="askTitle"></h2><div class="num" id="num"></div><p id="askText"></p>
+ <div class="row"><button class="go" id="yes">허용</button><button id="no">거절</button></div></dialog>
+<script>/*PEERJS*/</script>
+<script>
+'use strict';
+const $=i=>document.getElementById(i);
+const PREFIX='lecture-transfer-v1-',CHUNK=64*1024,HIGH=8<<20,LOW=1<<20;
+// 중계(TURN) 서버를 쓰지 않으므로 파일은 항상 두 기기 사이에서만 오갑니다.
+const OPT=Object.assign({config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}]}},window.PEER_OPTIONS);
+let peer,conn=null,live=false,timer=0,queue=[],sending=null,incoming=null;
+const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(i&&n<100?1:0)+' '+u[i]};
+const state=t=>$('state').textContent=t;
+
+// ── 코드 받기 ──
+function start(){
+  const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1e6).padStart(6,'0');
+  const p=peer=new Peer(PREFIX+code,OPT);
+  p.on('open',()=>{$('code').textContent=code.slice(0,3)+' '+code.slice(3);$('code').dataset.code=code;if(!conn)state('연결 대기 중')});
+  p.on('connection',c=>incomingCall(c));
+  p.on('disconnected',()=>{if(p===peer&&!p.destroyed)setTimeout(()=>{if(!p.destroyed&&p.disconnected)p.reconnect()},2000)});
+  p.on('error',e=>{
+    if(e.type==='unavailable-id'){p.destroy();start();return}
+    if(e.type==='peer-unavailable'){end('그 코드를 쓰는 기기가 없습니다. 숫자를 다시 확인해 주세요.');return}
+    if(e.type==='browser-incompatible'){$('msg').textContent='이 브라우저에서는 사용할 수 없습니다. 최신 Chrome, Edge, Safari를 써 주세요.';return}
+    if(live)return;
+    state('연결 서버에 접속하지 못했습니다. 다시 시도하는 중');
+    if(p.destroyed&&p===peer)setTimeout(()=>{if(p===peer)start()},4000);
+  });
+}
+
+// ── 연결 ──
+// 양쪽 암호화 인증서로 만든 확인 번호. 두 화면의 번호가 같으면 중간에 끼어든 사람이 없습니다.
+async function checkNumber(c){
+  const fp=d=>(d.sdp.match(/a=fingerprint:\S+ (\S+)/)||[])[1]||'';
+  const pc=c.peerConnection,s=[fp(pc.localDescription),fp(pc.remoteDescription)].map(x=>x.toUpperCase()).sort().join('|');
+  if(!crypto.subtle)return'';
+  const h=new DataView(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
+  return String(h.getUint32(0)%1e4).padStart(4,'0');
+}
+const ctl=(c,o)=>{try{c.dataChannel.send(JSON.stringify(o))}catch{}};
+function attach(c){
+  c.on('data',d=>{if(c===conn)receive(c,d)});
+  c.on('close',()=>{if(c===conn)end(live?'연결이 끊겼습니다.':'연결되지 않았습니다.')});
+  c.on('error',()=>{if(c===conn)end('연결하지 못했습니다.')});
+}
+function incomingCall(c){
+  if(conn){c.on('open',()=>{ctl(c,{t:'busy'});setTimeout(()=>c.close(),500)});return}
+  conn=c;attach(c);giveUp(c);
+  c.on('open',async()=>{
+    clearTimeout(timer);const n=await checkNumber(c);if(c!==conn)return;
+    $('askTitle').textContent='다른 기기가 연결을 요청했습니다';$('num').textContent=n;
+    $('askText').textContent='상대 화면에도 같은 번호가 보이면 허용해 주세요.';$('yes').hidden=false;$('no').textContent='거절';$('ask').showModal();$('no').focus();
+  });
+}
+function call(code){
+  $('msg').textContent='';
+  if(!peer.open){$('msg').textContent='아직 준비 중입니다. 잠시 뒤 다시 눌러 주세요.';return}
+  if(code===$('code').dataset.code){$('msg').textContent='이 기기의 코드입니다. 상대 화면의 코드를 입력해 주세요.';return}
+  $('go').disabled=true;state('연결하는 중');
+  const c=conn=peer.connect(PREFIX+code,{reliable:true,serialization:'raw'});
+  attach(c);giveUp(c);
+  c.on('open',async()=>{
+    clearTimeout(timer);const n=await checkNumber(c);if(c!==conn||live)return;
+    $('askTitle').textContent='상대 화면에서 허용을 눌러 주세요';$('num').textContent=n;
+    $('askText').textContent='상대 화면에 같은 번호가 보이는지 확인해 주세요.';$('yes').hidden=true;$('no').textContent='취소';$('ask').showModal();
+  });
+}
+function giveUp(c){
+  clearTimeout(timer);
+  timer=setTimeout(()=>{if(c===conn&&!live)end('직접 연결하지 못했습니다. 두 기기를 같은 Wi-Fi나 휴대폰 핫스팟에 연결한 뒤 다시 시도해 주세요.')},20000);
+}
+function begin(){
+  live=true;$('ask').close();$('join').hidden=true;$('room').hidden=false;$('note').textContent='';$('go').disabled=false;$('to').value='';state('연결됨');
+  conn.dataChannel.bufferedAmountLowThreshold=LOW;
+}
+function end(why){
+  const c=conn;conn=null;clearTimeout(timer);
+  if($('ask').open)$('ask').close();
+  if(sending)sending.stop=true;
+  for(const j of queue)j.row.done('취소됨');queue=[];
+  if(incoming){incoming.row.done('연결이 끊겨 받지 못했습니다');incoming=null}
+  live=false;$('go').disabled=false;$('join').hidden=false;$('room').hidden=true;$('msg').textContent=why||'';
+  state(peer&&peer.open?'연결 대기 중':'준비 중');
+  if(c)try{c.close()}catch{}
+}
+
+// ── 목록 ──
+function row(name,total,mine,cancel){
+  $('list').hidden=false;
+  const li=document.createElement('li'),d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('span'),p=document.createElement('progress');
+  b.textContent=name;p.max=total||1;p.value=0;d.append(b,s);li.append(d);
+  let btn;if(cancel){btn=document.createElement('button');btn.textContent='취소';btn.onclick=cancel;li.append(btn)}
+  li.append(p);$('list').prepend(li);
+  const head=mine?'보냄':'받음';let t0=0,last=0;s.textContent=size(total)+' · 대기 중';
+  return{li,at(n){const t=performance.now();if(!t0)t0=t;if(t-last<150)return;last=t;p.value=n;
+      const v=n/((t-t0)/1000||1);s.textContent=size(n)+' / '+size(total)+(t-t0>1000?' · 초당 '+size(v):'')},
+    done(msg){p.remove();if(btn)btn.remove();s.textContent=size(total)+' · '+(msg||head+' 완료')}};
+}
+
+// ── 보내기 ──
+function add(files){
+  $('note').textContent='';
+  for(const f of files){const j={f,stop:false};j.row=row(f.name.normalize('NFC'),f.size,true,()=>{j.stop=true;if(j!==sending){queue=queue.filter(x=>x!==j);j.row.done('취소됨')}});queue.push(j)}
+  pump();
+}
+const drained=ch=>new Promise(r=>{const ok=()=>{ch.removeEventListener('bufferedamountlow',ok);ch.removeEventListener('close',ok);r()};ch.addEventListener('bufferedamountlow',ok);ch.addEventListener('close',ok);if(ch.bufferedAmount<=LOW||ch.readyState!=='open')ok()});
+async function pump(){
+  if(sending||!live)return;
+  const j=sending=queue.shift();if(!j){sending=null;return}
+  const c=conn,ch=c.dataChannel;
+  try{
+    ctl(c,{t:'file',name:j.f.name.normalize('NFC'),size:j.f.size});
+    for(let at=0;at<j.f.size&&!j.stop;){
+      const buf=await j.f.slice(at,at+(4<<20)).arrayBuffer();
+      for(let i=0;i<buf.byteLength&&!j.stop;i+=CHUNK){
+        if(ch.bufferedAmount>HIGH)await drained(ch);
+        if(ch.readyState!=='open')throw new Error('closed');
+        if(j.stop)break;
+        ch.send(buf.slice(i,i+CHUNK));j.row.at(at+Math.min(i+CHUNK,buf.byteLength)-ch.bufferedAmount);
+      }
+      at+=buf.byteLength;
+    }
+    if(j.stop){ctl(c,{t:'cancel'});j.row.done(c===conn?'취소됨':'연결이 끊겨 보내지 못했습니다')}
+    else{ // 상대가 끝까지 받았다고 알려 줄 때까지 기다립니다.
+      const got=new Promise(r=>j.ack=r);ctl(c,{t:'end'});
+      const closed=new Promise(r=>ch.addEventListener('close',()=>r(false),{once:true}));
+      j.row.done(await Promise.race([got,closed])?'':'보내지 못했습니다');
+    }
+  }catch(e){
+    if(c===conn&&ch.readyState==='open'){ctl(c,{t:'cancel'});j.row.done('파일을 읽지 못했습니다. 폴더라면 압축해서 보내 주세요.')}
+    else j.row.done('연결이 끊겨 보내지 못했습니다');
+  }
+  sending=null;pump();
+}
+
+// ── 받기 ──
+// 저장을 한꺼번에 시작하면 브라우저가 일부를 건너뛰므로 간격을 둡니다.
+let saving=Promise.resolve();
+const save=a=>saving=saving.then(()=>{a.click();return new Promise(r=>setTimeout(r,800))});
+function receive(c,d){
+  if(typeof d!=='string'){
+    if(!live||!incoming)return;
+    const r=incoming;r.part.push(d);r.got+=d.byteLength;r.held+=d.byteLength;
+    if(r.held>=(32<<20)){r.blobs.push(new Blob(r.part));r.part=[];r.held=0} // 큰 파일이 메모리에 쌓이지 않도록 묶어 둡니다.
+    r.row.at(r.got);return;
+  }
+  let m;try{m=JSON.parse(d)}catch{return}
+  if(!live){
+    if(m.t==='accept'&&c.calling)begin();
+    else if(m.t==='busy')end('상대 기기가 이미 다른 기기와 연결되어 있습니다.');
+    else if(m.t==='deny')end('상대 기기에서 연결을 거절했습니다.');
+    return;
+  }
+  if(m.t==='file'){const name=String(m.name).slice(0,255),n=Number(m.size)||0;incoming={name,size:n,got:0,held:0,part:[],blobs:[],row:row(name,n,false)}}
+  else if(m.t==='cancel'&&incoming){incoming.row.done('상대가 취소했습니다');incoming=null}
+  else if(m.t==='end'&&incoming){
+    const r=incoming;incoming=null;const ok=r.got===r.size;ctl(c,{t:'ack',ok});
+    if(!ok){r.row.done('일부가 빠져 받지 못했습니다');return}
+    const a=document.createElement('a');a.className='btn';a.textContent='저장';a.download=r.name;
+    a.href=URL.createObjectURL(new Blob([...r.blobs,...r.part],{type:'application/octet-stream'}));
+    r.row.done();r.row.li.append(a);save(a);
+    $('note').textContent='';
+  }
+  else if(m.t==='ack'&&sending&&sending.ack)sending.ack(!!m.ok);
+}
+
+// ── 화면 ──
+$('form').onsubmit=e=>{e.preventDefault();const v=$('to').value.replace(/\D/g,'');if(v.length!==6){$('msg').textContent='숫자 6자리를 입력해 주세요.';return}call(v);if(conn)conn.calling=true};
+$('yes').onclick=()=>{if(conn){ctl(conn,{t:'accept'});begin()}};
+$('no').onclick=()=>{const c=conn;if(!c)return;if(!c.calling)ctl(c,{t:'deny'});conn=null;setTimeout(()=>c.close(),400);end('')};
+$('ask').addEventListener('cancel',e=>{e.preventDefault();$('no').click()});
+$('bye').onclick=()=>end('');
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=e=>{add([...e.target.files]);e.target.value=''};
+addEventListener('dragover',e=>{e.preventDefault();if(live)$('drop').classList.add('over')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').classList.remove('over')});
+addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over');if(!live)return;
+  const fs=[];let dir=false;for(const i of e.dataTransfer.items){if(i.kind!=='file')continue;const n=i.webkitGetAsEntry&&i.webkitGetAsEntry();if(n&&n.isDirectory)dir=true;else fs.push(i.getAsFile())}
+  add(fs);if(dir)$('note').textContent='폴더는 압축한 뒤 보내 주세요.'});
+addEventListener('beforeunload',e=>{if(sending||queue.length||incoming)e.preventDefault()});
+addEventListener('pagehide',()=>{if(conn)conn.close();if(peer)peer.destroy()});
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+start();
+</script></body></html>
